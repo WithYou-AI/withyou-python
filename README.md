@@ -22,7 +22,17 @@ from withyou import WithYou
 client = WithYou(api_key="wy_live_...")
 ```
 
-Without `api_key`, the client reads the `WITHYOU_API_KEY` environment variable.
+Without `api_key`, the client reads the `WITHYOU_API_KEY` environment variable. Creating the client checks the key and the connection; the answer is in `client.connection`.
+
+### Buffer
+
+```python
+client = WithYou(api_key="wy_live_...", buffer=3)
+...
+client.close()
+```
+
+`buffer` is the number of pods kept running for you, so avatars start at once. Default 0: no buffer. One pod holds 2 avatars. A pod in the buffer is billed as 2 avatars per hour, also when nobody talks. The client keeps the buffer alive while your program runs; `client.close()` ends it at once, otherwise it ends 2 minutes after the program stops.
 
 ## Full flow
 
@@ -48,11 +58,14 @@ asyncio.run(main())
 - `microphone()` is your async generator. It gives the sound in pieces: 16 kHz, mono, 16-bit PCM.
 - It can also give text: every `str` is taken as a message the user typed. `client.conversation(AVATAR, ["Hello!"])` works too.
 - Each `frame` is one picture of the avatar: `frame.to_image()` (Pillow) or `frame.to_ndarray()` (NumPy).
-- The first frame comes when the avatar is ready. This can take up to a minute.
+- The first frame comes when the avatar is ready. This can take up to a minute; with a buffer it takes a few seconds.
+- It runs at the same speed as the WithYou app: the avatar starts speaking in about a second after the user stops.
+- `on_event=print` gives what was heard (`heard`), when the avatar starts speaking (`speaking`) and the whole reply (`reply`).
+- `reasoning` is optional: `reasoning_quality` or `reasoning_fast`.
 
 ## Block by block
 
-The same flow as four streams. Each one is an async generator, so your code fits between any two.
+The same flow as four streams. Each one is an async generator, so your code fits between any two. The sound passes through your program here, so this way is slower than `conversation`.
 
 ```python
 async def printed(label, blocks):

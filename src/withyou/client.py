@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -12,17 +13,43 @@ from withyou.streams import Streams
 
 BASE_URL = "https://withyou-ai.com/api/v1"
 TIMEOUT_S = 120
+KEEP_ALIVE_S = 45
 
 
 class WithYou(Streams):
-    def __init__(self, api_key: str | None = None, base_url: str = BASE_URL, timeout: float = TIMEOUT_S) -> None:
+    def __init__(self, api_key: str | None = None, base_url: str = BASE_URL, timeout: float = TIMEOUT_S, buffer: int = 0) -> None:
         self.api_key = api_key or os.environ.get("WITHYOU_API_KEY", "")
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = requests.Session()
 
+        self.buffer = buffer
+        self.closed = threading.Event()
+
         if not self.api_key:
             raise ValueError("Pass api_key or set the WITHYOU_API_KEY environment variable.")
+
+        self.connection = self.connect()
+
+        if buffer:
+            threading.Thread(target=self.keep_buffer, daemon=True).start()
+
+    def connect(self) -> dict:
+        return self.request("PUT", "/public/buffer", json={"pods": self.buffer}).json()
+
+    def keep_buffer(self) -> None:
+        while not self.closed.wait(KEEP_ALIVE_S):
+            try:
+                self.connect()
+            except Exception:
+                continue
+
+    def close(self) -> None:
+        self.closed.set()
+
+        if self.buffer:
+            self.buffer = 0
+            self.connect()
 
     def request(self, method: str, path: str, headers_extra: dict | None = None, **options: Any) -> requests.Response:
         response = self.session.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.api_key}", **(headers_extra or {})}, timeout=self.timeout, **options)

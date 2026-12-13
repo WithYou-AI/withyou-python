@@ -227,45 +227,54 @@ class Streams:
                 if sender is not None:
                     sender.cancel()
 
-    async def conversation(self, avatar: str, said: Any, voice: str = "voice_default", reasoning: str | None = None, language: str = "en") -> AsyncIterator[Any]:
-        sound: asyncio.Queue = asyncio.Queue()
-        text: asyncio.Queue = asyncio.Queue()
+    async def conversation(self, avatar: str, said: Any, reasoning: str | None = None, timezone: str | None = None, on_event: Any = None) -> AsyncIterator[Any]:
+        from withyou.video import frames_of
 
-        tasks: list[asyncio.Task] = []
+        async with self.socket("/public/conversation/stream", avatar=avatar, reasoning=reasoning, timezone=timezone) as socket:
+            frames: asyncio.Queue = asyncio.Queue(maxsize=4)
+            ready = asyncio.Event()
 
-        async def pieces() -> AsyncIterator[bytes]:
-            while (piece := await sound.get()) is not None:
-                yield piece
+            async def send() -> None:
+                await ready.wait()
 
-        async def listen() -> None:
-            async for block in self.listen_stream(pieces(), language):
-                if block["final"]:
-                    await text.put(block["text"])
+                async for piece in stream_of(said):
+                    await socket.send(json.dumps({"message": piece}) if isinstance(piece, str) else piece)
 
-            await text.put(None)
+            async def receive() -> None:
+                video = None
 
-        async def sort() -> None:
-            listening = False
+                try:
+                    async for raw in socket:
+                        event = json.loads(raw)
 
-            async for piece in stream_of(said):
-                if not isinstance(piece, str) and not listening:
-                    listening = True
-                    tasks.append(asyncio.create_task(listen()))
+                        if event["type"] == "error":
+                            await frames.put(failed(event))
 
-                await (text if isinstance(piece, str) else sound).put(piece)
+                        if event["type"] == "ready":
+                            ready.set()
 
-            await (sound if listening else text).put(None)
+                        if event["type"] == "video" and video is None:
+                            video = asyncio.create_task(frames_of(event["player_url"], event["streamer_id"], frames))
+                            video.add_done_callback(lambda task: frames.put_nowait(task.exception()) if not task.cancelled() and task.exception() and not frames.full() else None)
 
-        async def heard() -> AsyncIterator[str]:
-            while (message := await text.get()) is not None:
-                yield message
+                        if on_event is not None and event["type"] in ("status", "heard", "speaking", "reply"):
+                            on_event(event)
 
-        tasks.append(asyncio.create_task(sort()))
+                finally:
+                    if video is not None:
+                        video.cancel()
 
-        try:
-            async for frame in self.avatar_stream(avatar, self.speak_stream(self.chat_stream(avatar, heard(), reasoning), voice)):
-                yield frame
+                    await frames.put(None)
 
-        finally:
-            for task in tasks:
-                task.cancel()
+            tasks = [asyncio.create_task(receive()), asyncio.create_task(send())]
+
+            try:
+                while (frame := await frames.get()) is not None:
+                    if isinstance(frame, Exception):
+                        raise frame
+
+                    yield frame
+
+            finally:
+                for task in tasks:
+                    task.cancel()
