@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "withyou"
+version = "0.1.0"
+description = "Python client for the WithYou API: talk to your avatars, manage voices, read credits and usage."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.9"
+authors = [{ name = "WithYou" }]
+dependencies = ["requests>=2.28"]
+
+[project.urls]
+Homepage = "https://withyou-ai.com"
+Repository = "https://github.com/WithYou-AI/withyou-python"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/withyou"]
