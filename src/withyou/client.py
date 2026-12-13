@@ -23,8 +23,8 @@ class WithYou:
         if not self.api_key:
             raise ValueError("Pass api_key or set the WITHYOU_API_KEY environment variable.")
 
-    def request(self, method: str, path: str, **options: Any) -> requests.Response:
-        response = self.session.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.api_key}"}, timeout=self.timeout, **options)
+    def request(self, method: str, path: str, headers_extra: dict | None = None, **options: Any) -> requests.Response:
+        response = self.session.request(method, f"{self.base_url}{path}", headers={"Authorization": f"Bearer {self.api_key}", **(headers_extra or {})}, timeout=self.timeout, **options)
 
         if response.status_code >= 400:
             raise WithYouError(response.status_code, self.reason(response))
@@ -45,13 +45,37 @@ class WithYou:
     def avatars(self) -> list[dict]:
         return self.request("GET", "/public/avatars").json()["avatars"]
 
-    def chat(self, avatar: str, message: str, timezone: str | None = None) -> dict:
+    def avatar_price(self) -> dict:
+        listing = self.request("GET", "/public/avatars").json()
+
+        return {"credits_per_hour": listing["credits_per_hour"], "usd_per_hour": listing["usd_per_hour"]}
+
+    def listen(self, recording: str | Path | bytes, content_type: str = "audio/mpeg") -> dict:
+        audio = recording if isinstance(recording, bytes) else Path(recording).read_bytes()
+
+        return self.request("POST", "/public/listen", data=audio, headers_extra={"Content-Type": content_type}).json()
+
+    def speak(self, text: str, voice: str = "voice_default", emotion: str | None = "neutral", language: str = "", save_to: str | Path | None = None) -> bytes:
+        audio = self.request("POST", "/public/speak", json={"text": text, "voice": voice, "emotion": emotion or "neutral", "language": language}).content
+
+        if save_to is not None:
+            Path(save_to).write_bytes(audio)
+
+        return audio
+
+    def chat(self, avatar: str, message: str, timezone: str | None = None, reasoning: str | None = None) -> dict:
         payload = {"avatar": avatar, "message": message}
+
+        if reasoning:
+            payload["reasoning"] = reasoning
 
         if timezone:
             payload["timezone"] = timezone
 
         return self.request("POST", "/public/chat", json=payload).json()
+
+    def reasoning(self) -> list[dict]:
+        return self.request("GET", "/public/reasoning").json()["reasoning"]
 
     def voices(self) -> list[dict]:
         return self.request("GET", "/public/voices").json()["voices"]

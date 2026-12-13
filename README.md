@@ -22,6 +22,27 @@ client = WithYou(api_key="wy_live_...")
 
 Without `api_key`, the client reads the `WITHYOU_API_KEY` environment variable.
 
+## Full flow
+
+One turn of a conversation: the user's recording goes in, the avatar's spoken reply comes out.
+
+```python
+heard = client.listen("question.mp3")
+answer = client.chat("<avatar id>", heard["text"])
+client.speak(answer["reply"], emotion=answer["emotion"], save_to="reply.mp3")
+```
+
+Each block works on its own too, and you can put your own code between them. In a live app run these calls in a separate task (for example `asyncio.to_thread`), so the avatar's video and the microphone never wait for a reply.
+
+## Listening: speech to text
+
+```python
+heard = client.listen("question.mp3")
+print(heard["text"], heard["language"], heard["seconds"], heard["credits"])
+```
+
+`listen` takes a file path or bytes. Common formats work (MP3, WAV, M4A, WebM), up to 20 MB; pass `content_type` for formats other than MP3. The language is recognised on its own.
+
 ## Reasoning: talk to an avatar
 
 ```python
@@ -31,9 +52,28 @@ answer = client.chat(avatar["id"], "Hi, how was your day?", timezone="Europe/War
 print(answer["reply"], answer["emotion"], answer["credits"])
 ```
 
-The avatar remembers each conversation, like in the app. `timezone` is optional and tells the avatar the time of day.
+The avatar remembers each conversation, like in the app. `timezone` is optional and tells the avatar the time of day. `emotion` and `language` in the answer can be `None`; `speak` then uses the neutral emotion. `reasoning` is optional: `reasoning_quality` or `reasoning_fast`, used for this message only.
 
-## Speaking: voices
+Choose how the avatar thinks for a message:
+
+```python
+for option in client.reasoning():
+    print(option["id"], option["name"], option["usd_per_hour"])
+
+answer = client.chat("<avatar id>", "Hello", reasoning="reasoning_fast")
+```
+
+The options are `reasoning_quality` (High quality, default) and `reasoning_fast` (Fast). The price is for one hour of conversation, with memory and agents.
+
+## Speaking: text to speech and voices
+
+```python
+client.speak("It is so good to see you!", voice="voice_default", emotion="excited", save_to="hello.mp3")
+```
+
+`speak` returns MP3 bytes. `emotion` is `neutral` (default), `calm`, `content`, `excited`, `sad`, `angry` or `scared`. `language` is optional. Up to 2,000 characters in one call.
+
+Manage your voices:
 
 ```python
 for voice in client.voices():
@@ -55,7 +95,7 @@ client.delete_voice(voice["id"])
 client.avatars()
 ```
 
-Returns your avatars as `[{"id": ..., "name": ...}]`.
+Returns your avatars as `[{"id": ..., "name": ...}]`. `client.avatar_price()` returns the price of one hour of a live avatar.
 
 ## Billing: plan, credits and usage
 
@@ -87,7 +127,8 @@ except WithYouError as error:
 | 401 | The key is wrong or revoked. |
 | 402 | No credits left, or the key reached its monthly limit. |
 | 403 | The key has no access to this endpoint. |
-| 404 | No avatar or voice with this ID on your account. |
+| 404 | No avatar, voice or reasoning with this ID on your account. |
+| 413 | The recording is larger than 20 MB. |
 | 409 | Voice limit reached, or the default voice cannot be deleted. |
 | 422 | A missing or wrong parameter, or the provider has no voice with this ID. |
 | 502 | The voice sample could not be generated. Try again in a moment. |
