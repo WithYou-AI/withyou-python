@@ -7,13 +7,14 @@ from typing import Any
 import requests
 
 from withyou.errors import WithYouError
+from withyou.streams import Streams
 
 
 BASE_URL = "https://withyou-ai.com/api/v1"
 TIMEOUT_S = 120
 
 
-class WithYou:
+class WithYou(Streams):
     def __init__(self, api_key: str | None = None, base_url: str = BASE_URL, timeout: float = TIMEOUT_S) -> None:
         self.api_key = api_key or os.environ.get("WITHYOU_API_KEY", "")
         self.base_url = base_url.rstrip("/")

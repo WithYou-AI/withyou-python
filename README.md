@@ -1,12 +1,14 @@
 # WithYou for Python
 
-Python client for the [WithYou](https://withyou-ai.com) API. Talk to your avatars in text, manage their voices, and read your plan, credits and usage.
+Python client for the [WithYou](https://withyou-ai.com) API. Talk to your avatars by voice or text and get their live video, manage voices, and read your plan, credits and usage.
 
 ## Install
 
 ```bash
-pip install git+https://github.com/WithYou-AI/withyou-python
+pip install "withyou[video] @ git+https://github.com/WithYou-AI/withyou-python"
 ```
+
+Without the avatar's video, `pip install git+https://github.com/WithYou-AI/withyou-python` is enough.
 
 Python 3.9 or newer.
 
@@ -24,15 +26,58 @@ Without `api_key`, the client reads the `WITHYOU_API_KEY` environment variable.
 
 ## Full flow
 
-One turn of a conversation: the user's recording goes in, the avatar's spoken reply comes out.
+One call: what the user says goes in, the avatar's video comes out.
 
 ```python
-heard = client.listen("question.mp3")
-answer = client.chat("<avatar id>", heard["text"])
-client.speak(answer["reply"], emotion=answer["emotion"], save_to="reply.mp3")
+import asyncio
+
+from withyou import WithYou
+
+client = WithYou(api_key="wy_live_...")
+AVATAR = "<avatar id>"
+
+
+async def main():
+    async for frame in client.conversation(AVATAR, microphone()):
+        show(frame)
+
+
+asyncio.run(main())
 ```
 
-Each block works on its own too, and you can put your own code between them. In a live app run these calls in a separate task (for example `asyncio.to_thread`), so the avatar's video and the microphone never wait for a reply.
+- `microphone()` is your async generator. It gives the sound in pieces: 16 kHz, mono, 16-bit PCM.
+- It can also give text: every `str` is taken as a message the user typed. `client.conversation(AVATAR, ["Hello!"])` works too.
+- Each `frame` is one picture of the avatar: `frame.to_image()` (Pillow) or `frame.to_ndarray()` (NumPy).
+- The first frame comes when the avatar is ready. This can take up to a minute.
+
+## Block by block
+
+The same flow as four streams. Each one is an async generator, so your code fits between any two.
+
+```python
+async def printed(label, blocks):
+    async for block in blocks:
+        print(label, block)
+        yield block
+
+
+async def main():
+    heard = printed("heard", client.listen_stream(microphone()))
+    reply = printed("reply", client.chat_stream(AVATAR, heard))
+    voice = printed("voice", client.speak_stream(reply))
+
+    async for frame in client.avatar_stream(AVATAR, voice):
+        show(frame)
+```
+
+| Call | Takes | Gives |
+| --- | --- | --- |
+| `listen_stream(audio, language="en")` | sound pieces, 16 kHz mono 16-bit PCM | `{"text", "language", "final"}` while the user speaks; `final` marks the end of a sentence |
+| `chat_stream(avatar, heard, reasoning=None, timezone=None)` | blocks from `listen_stream`, or plain strings | `{"text", "emotion", "language", "last"}`; the last block also has `reply` and `credits` |
+| `speak_stream(reply, voice="voice_default")` | blocks from `chat_stream`, or plain strings | `{"audio", "sample_rate", "emotion", "last"}`; sound is 24 kHz mono 16-bit PCM |
+| `avatar_stream(avatar, voice=())` | blocks from `speak_stream` | video frames, all the time |
+
+A new message sent while the avatar is still answering stops the old answer. The avatar is billed per hour while `avatar_stream` is open.
 
 ## Listening: speech to text
 
